@@ -1,0 +1,15 @@
+{
+  "name": "penny-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Home Depot penny prediction agent: pulls Turbo Search Local AI reports, tracks outcomes, learns which clearance items penny next.",
+  "scripts": {
+    "run": "node src/run.js",
+    "selftest": "node test/selftest.js"
+  },
+  "dependencies": {
+    "nodemailer": "^6.9.16",
+    "playwright": "^1.49.0"
+  }
+}
