@@ -106,39 +106,56 @@ function todayPatterns(dateStr) {
   return [`${mon} ${day}`, `${month} ${day}`, `${m}/${day}/${y}`, `${m}/${day}/${String(y).slice(2)}`, dateStr, 'Today'];
 }
 
-async function openTodaysReport(page, dateStr) {
-  const yours = page.getByText(/your reports/i).first();
-  if (await yours.isVisible({ timeout: 5000 }).catch(() => false)) {
-    await yours.click().catch(() => {});
-    await page.waitForTimeout(2000);
+// Home → Local AI tab → Home Depot.
+async function gotoHomeDepot(page) {
+  await page.getByText(/^local ai$/i).first().click({ timeout: 15000 });
+  await page.waitForTimeout(2000); await dismissPopups(page);
+  const hd = page.getByText(/^home depot$/i).first();
+  if (await hd.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await hd.click();
+    await page.waitForTimeout(2000); await dismissPopups(page);
   }
+  await shot(page, '03-home-depot');
+}
+
+async function waitForItems(page) {
+  await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
+  await page.locator('main img').first().waitFor({ timeout: 10 * 60 * 1000 });
+  await page.waitForTimeout(4000);
+}
+
+async function openTodaysReport(page, dateStr) {
+  // Main path: the big "Open today's report" button on the Home Depot page.
+  const btn = page.getByRole('button', { name: /open today.?s report/i })
+    .or(page.getByRole('link', { name: /open today.?s report/i })).first();
+  if (await btn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await btn.click();
+    await waitForItems(page);
+    return true;
+  }
+  // Fallback: a card in "Your reports" dated today.
   for (const pat of todayPatterns(dateStr)) {
-    const card = page.locator('a, button, [role="link"], li, div').filter({ hasText: /home depot/i }).filter({ hasText: pat }).last();
-    if (await card.isVisible({ timeout: 1000 }).catch(() => false)) {
-      await card.click();
-      await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
+    const card = page.locator('div, li').filter({ hasText: pat }).filter({ hasText: /open report/i }).last();
+    if (await card.isVisible({ timeout: 800 }).catch(() => false)) {
+      await card.getByText(/open report/i).first().click();
+      await waitForItems(page);
       return true;
     }
   }
   return false;
 }
 
+// Runs a new report from the Home Depot page. Only ever confirms the
+// "Yes, run my report" dialog — never plans, billing or checkout.
 async function runNewReport(page) {
-  await page.goto(BASE, { waitUntil: 'networkidle' }).catch(() => {});
-  await dismissPopups(page);
-  await page.getByText(/local ai/i).first().click({ timeout: 15000 });
-  await page.waitForTimeout(1500); await dismissPopups(page);
-  await page.getByText(/^home depot$/i).first().click({ timeout: 15000 });
-  await page.waitForTimeout(1500); await dismissPopups(page);
   await shot(page, '04-before-run');
-  const run = page.getByRole('button', { name: /run.*report|generate|run/i }).first();
-  await run.click({ timeout: 15000 });
-  // Only ever confirm this one dialog. Never plans, billing or checkout.
-  const yes = page.getByRole('button', { name: /yes, run my report/i }).first();
-  await yes.click({ timeout: 15000 });
-  // Reports can take a while to build.
-  await page.locator('main img').first().waitFor({ timeout: 10 * 60 * 1000 });
-  await page.waitForTimeout(5000);
+  const run = page.getByRole('button', { name: /^(run( a)?( new)?( my)? report|run now|generate( report)?)$/i }).first();
+  if (!(await run.isVisible({ timeout: 8000 }).catch(() => false))) {
+    throw new TurboError('No report for today and no "Run report" button found (Turbo may say you can run one later). See debug/04-before-run.png.');
+  }
+  await run.click();
+  await page.getByRole('button', { name: /yes, run my report/i }).first().click({ timeout: 15000 });
+  await waitForItems(page);
 }
 
 export async function fetchReport({ dateStr, allowNew }) {
@@ -152,6 +169,7 @@ export async function fetchReport({ dateStr, allowNew }) {
     await shot(page, '01-home');
     await signIn(page);
     await dismissPopups(page);
+    await gotoHomeDepot(page);
     let usedNew = false;
     if (!(await openTodaysReport(page, dateStr))) {
       if (!allowNew) throw new TurboError('No report for today, and this week\'s budget of new reports is used up.');
