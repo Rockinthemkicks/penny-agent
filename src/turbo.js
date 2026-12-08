@@ -11,6 +11,23 @@ fs.mkdirSync(DEBUG, { recursive: true });
 
 export class TurboError extends Error {}
 
+// Accepts either a Playwright storage-state file or a Cookie-Editor "Export → JSON" list
+// (copied from your normal Chrome while signed into Turbo Search).
+const SAMESITE = { no_restriction: 'None', none: 'None', lax: 'Lax', strict: 'Strict' };
+export function parseSavedLogin(text) {
+  let v;
+  try { v = JSON.parse(text.trim()); } catch { throw new TurboError('The TURBO_STORAGE_STATE secret isn\'t valid JSON. Re-copy it with Cookie-Editor → Export → JSON.'); }
+  if (!Array.isArray(v)) return v; // already Playwright format
+  const cookies = v.filter(c => c && c.name && /turbosearch/i.test(c.domain || '')).map(c => ({
+    name: c.name, value: c.value ?? '', domain: c.domain, path: c.path || '/',
+    expires: c.session || !c.expirationDate ? -1 : Math.floor(c.expirationDate),
+    httpOnly: !!c.httpOnly, secure: !!c.secure,
+    sameSite: SAMESITE[String(c.sameSite || '').toLowerCase()] || 'Lax',
+  }));
+  if (!cookies.length) throw new TurboError('The saved login has no turbosearch.com cookies. Export from Cookie-Editor while on turbosearch.com.');
+  return { cookies, origins: [] };
+}
+
 async function shot(page, name) {
   try { await page.screenshot({ path: `${DEBUG}${name}.png`, fullPage: true }); } catch { /* ignore */ }
 }
@@ -26,12 +43,18 @@ async function dismissPopups(page) {
 
 async function signIn(page) {
   const pw = page.locator('input[type="password"]').first();
-  if (!(await pw.isVisible({ timeout: 4000 }).catch(() => false))) {
-    const login = page.getByRole('link', { name: /log ?in|sign ?in/i }).or(page.getByRole('button', { name: /log ?in|sign ?in/i })).first();
-    if (!(await login.isVisible({ timeout: 3000 }).catch(() => false))) return; // already signed in
-    await login.click();
-  }
-  if (!env.turboEmail || !env.turboPassword) throw new TurboError('Turbo Search asked for a login, but TURBO_EMAIL / TURBO_PASSWORD secrets are not set.');
+  const discord = page.getByText(/(continue|sign in|log ?in|login) with discord/i).first();
+  const loginBtn = page.getByRole('link', { name: /log ?in|sign ?in/i }).or(page.getByRole('button', { name: /log ?in|sign ?in/i })).first();
+  const needsLogin = await pw.isVisible({ timeout: 4000 }).catch(() => false)
+    || await loginBtn.isVisible({ timeout: 3000 }).catch(() => false)
+    || await discord.isVisible({ timeout: 1000 }).catch(() => false);
+  if (!needsLogin) return; // saved login worked
+  await shot(page, '02-login-needed');
+  // Discord sign-in can't be automated from a server (Discord asks to verify new locations),
+  // so the agent runs on a saved Turbo login copied from your Chrome (Cookie-Editor export).
+  if (env.turboStorageState) throw new TurboError('Your saved Turbo Search login has expired. In Chrome, open turbosearch.com (signed in), click Cookie-Editor → Export → JSON, and paste it into the TURBO_STORAGE_STATE secret (Update).');
+  if (!env.turboEmail || !env.turboPassword) throw new TurboError('Turbo Search needs a saved login. In Chrome, open turbosearch.com (signed in), click Cookie-Editor → Export → JSON, and paste it into a TURBO_STORAGE_STATE secret.');
+  if (!(await pw.isVisible({ timeout: 1000 }).catch(() => false))) await loginBtn.click().catch(() => {});
   await page.locator('input[type="email"], input[name*="email" i], input[autocomplete="username"]').first().fill(env.turboEmail);
   const pwField = page.locator('input[type="password"]').first();
   if (!(await pwField.isVisible({ timeout: 2000 }).catch(() => false))) {
@@ -121,7 +144,7 @@ async function runNewReport(page) {
 export async function fetchReport({ dateStr, allowNew }) {
   const browser = await chromium.launch({ headless: true });
   const ctxOpts = { viewport: { width: 1400, height: 1000 }, timezoneId: 'America/Denver' };
-  if (env.turboStorageState) ctxOpts.storageState = JSON.parse(env.turboStorageState);
+  if (env.turboStorageState) ctxOpts.storageState = parseSavedLogin(env.turboStorageState);
   const context = await browser.newContext(ctxOpts);
   const page = await context.newPage();
   try {
