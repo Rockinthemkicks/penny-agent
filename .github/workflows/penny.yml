@@ -1,0 +1,68 @@
+name: Penny agent
+
+on:
+  # Sun–Wed mornings. GitHub runs these in UTC and sometimes late; 15:23 UTC = 8:23 AM Denver (MST).
+  # For on-time runs, also point a cron-job.org job at this workflow (see README), like your forecast.
+  schedule:
+    - cron: '23 15 * * 0-3'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run again even if it already ran today'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: penny-agent
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run agent
+        env:
+          TURBO_EMAIL: ${{ secrets.TURBO_EMAIL }}
+          TURBO_PASSWORD: ${{ secrets.TURBO_PASSWORD }}
+          TURBO_STORAGE_STATE: ${{ secrets.TURBO_STORAGE_STATE }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ALLOW_NEW_REPORT: ${{ vars.ALLOW_NEW_REPORT || 'true' }}
+          FORCE_RUN: ${{ inputs.force && '1' || '' }}
+        run: node src/run.js
+
+      - name: Save screenshots (for troubleshooting)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug
+          path: debug/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Commit data
+        if: always()
+        run: |
+          git config user.name "penny-agent"
+          git config user.email "penny-agent@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet || git commit -m "Penny data $(TZ=America/Denver date +%F)"
+          git push
