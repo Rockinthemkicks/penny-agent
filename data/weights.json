@@ -1,0 +1,19 @@
+{
+  "updated": "2026-12-08",
+  "adopted": false,
+  "note": "learning waits for 40+ resolved rows with both outcomes (have 0)",
+  "weights": {
+    "bias": 0,
+    "dept": 0.8,
+    "store": 0.5,
+    "family": 0.9,
+    "elsewhere": 2,
+    "bigstep": 0.5,
+    "cheap": 0.4,
+    "age": 0.4,
+    "never": -2.5,
+    "histCat": 0,
+    "histStore": 0,
+    "pennedBefore": 0.8
+  }
+}
