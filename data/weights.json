@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "adopted": false,
   "note": "learning waits for 40+ resolved rows with both outcomes (have 0)",
   "weights": {
